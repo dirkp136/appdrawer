@@ -1,0 +1,460 @@
+package de.appdrawer.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import de.appdrawer.AppEntry
+import de.appdrawer.Prefs
+import de.appdrawer.fold
+import kotlinx.coroutines.launch
+
+private sealed interface Row_ { val id: String }
+private data class Header(val letter: Char) : Row_ { override val id = "h$letter" }
+private data class Item(val app: AppEntry) : Row_ { override val id = app.key }
+
+private val Accent = Color(0xFF8FC9E6)
+private val Ink = Color.White
+private val Faint = Color.White.copy(alpha = 0.15f)
+
+@Composable
+fun DrawerScreen(
+    apps: List<AppEntry>,
+    prefs: Prefs,
+    blur: Boolean,
+    onLaunch: (AppEntry) -> Unit,
+    onAppInfo: (AppEntry) -> Unit,
+    onUninstall: (AppEntry) -> Unit,
+    onRenamed: () -> Unit,
+    onClose: () -> Unit,
+) {
+    BackHandler(onBack = onClose)
+
+    var query by rememberSaveable { mutableStateOf("") }
+    var active by remember { mutableStateOf<Char?>(null) }
+    var fingerY by remember { mutableFloatStateOf(0f) }
+    var menuFor by remember { mutableStateOf<AppEntry?>(null) }
+    var renameFor by remember { mutableStateOf<AppEntry?>(null) }
+    var settings by remember { mutableStateOf(false) }
+
+    val visible = remember(apps, prefs.hidden, query) {
+        val q = fold(query.trim())
+        apps.filter { it.key !in prefs.hidden && (q.isEmpty() || fold(it.label).contains(q)) }
+    }
+    val rows = remember(visible) {
+        buildList<Row_> {
+            var last: Char? = null
+            for (a in visible) {
+                if (a.letter != last) { add(Header(a.letter)); last = a.letter }
+                add(Item(a))
+            }
+        }
+    }
+    val headerIndex = remember(rows) {
+        rows.withIndex().filter { it.value is Header }.associate { (it.value as Header).letter to it.index }
+    }
+    val favApps = remember(apps, prefs.favorites) {
+        prefs.favorites.mapNotNull { k -> apps.firstOrNull { it.key == k } }
+    }
+
+    val listState = rememberLazyListState()
+    val gridState = rememberLazyGridState()
+    // Jump to the letter's group while dragging
+    LaunchedEffect(active, headerIndex) {
+        val idx = active?.let { headerIndex[it] } ?: return@LaunchedEffect
+        // Only the visible one is attached; the other would wait for its first layout
+        launch { listState.scrollToItem(idx) }
+        launch { gridState.scrollToItem(idx) }
+    }
+
+    // Darker scrim on the plain wallpaper, which has no blur to calm it down
+    val scrim = if (blur) Color(0x590E121C) else Color(0x990E121C)
+
+    MaterialTheme(colorScheme = darkColorScheme(primary = Accent)) {
+        Box(Modifier.fillMaxSize().background(scrim)) {
+            BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
+                // Unfolded Fold screen (and landscape) gets an icon grid instead of a list
+                val expanded = maxWidth >= 600.dp
+                val barWidth = 36.dp
+                val barLeft = prefs.barLeft
+
+                Column(Modifier.fillMaxSize()) {
+                    if (favApps.isNotEmpty() && query.isEmpty()) {
+                        Favorites(favApps, expanded, onLaunch) { menuFor = it }
+                        HorizontalDivider(color = Faint)
+                    }
+                    Box(Modifier.weight(1f).fillMaxWidth()) {
+                        val pad = if (barLeft) PaddingValues(start = barWidth, bottom = 8.dp)
+                                  else PaddingValues(end = barWidth, bottom = 8.dp)
+                        val dim = { a: AppEntry -> active != null && active in headerIndex && a.letter != active }
+
+                        if (rows.isEmpty()) {
+                            Text(
+                                if (query.isEmpty()) "" else "Keine App gefunden.",
+                                color = Ink.copy(alpha = 0.6f),
+                                modifier = Modifier.padding(24.dp),
+                            )
+                        } else if (expanded) {
+                            LazyVerticalGrid(
+                                columns = GridCells.Adaptive(104.dp),
+                                state = gridState,
+                                contentPadding = pad,
+                                modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
+                            ) {
+                                items(rows.size, key = { rows[it].id },
+                                    span = { GridItemSpan(if (rows[it] is Header) maxLineSpan else 1) }) { i ->
+                                    when (val r = rows[i]) {
+                                        is Header -> GroupHeader(r.letter)
+                                        is Item -> AppTile(r.app, dim(r.app), { onLaunch(r.app) }, { menuFor = r.app })
+                                    }
+                                }
+                            }
+                        } else {
+                            LazyColumn(state = listState, contentPadding = pad, modifier = Modifier.fillMaxSize()) {
+                                items(rows.size, key = { rows[it].id }) { i ->
+                                    when (val r = rows[i]) {
+                                        is Header -> GroupHeader(r.letter)
+                                        is Item -> AppRow(r.app, dim(r.app), { onLaunch(r.app) }, { menuFor = r.app })
+                                    }
+                                }
+                            }
+                        }
+
+                        AlphabetBar(
+                            available = headerIndex.keys,
+                            active = active,
+                            onDrag = { c, y -> active = c; fingerY = y },
+                            onRelease = { active = null },
+                            modifier = Modifier
+                                .align(if (barLeft) Alignment.CenterStart else Alignment.CenterEnd)
+                                .fillMaxHeight()
+                                .width(barWidth),
+                        )
+
+                        active?.let { c ->
+                            Bubble(
+                                letter = c,
+                                enabled = c in headerIndex,
+                                y = fingerY,
+                                modifier = Modifier
+                                    .align(if (barLeft) Alignment.TopStart else Alignment.TopEnd)
+                                    .padding(start = if (barLeft) barWidth + 12.dp else 0.dp,
+                                             end = if (barLeft) 0.dp else barWidth + 12.dp),
+                            )
+                        }
+                    }
+                    SearchRow(
+                        query = query,
+                        onQuery = { query = it },
+                        onGo = { visible.singleOrNull()?.let(onLaunch) },
+                        onSettings = { settings = true },
+                        modifier = if (expanded) Modifier.align(Alignment.CenterHorizontally).widthIn(max = 560.dp) else Modifier,
+                    )
+                }
+            }
+        }
+
+        menuFor?.let { app ->
+            AppMenu(
+                app = app,
+                isFavorite = app.key in prefs.favorites,
+                onDismiss = { menuFor = null },
+                onFavorite = { prefs.toggleFavorite(app.key); menuFor = null },
+                onRename = { renameFor = app; menuFor = null },
+                onHide = { prefs.setHidden(app.key, true); menuFor = null },
+                onInfo = { onAppInfo(app); menuFor = null },
+                onUninstall = { onUninstall(app); menuFor = null },
+            )
+        }
+        renameFor?.let { app ->
+            RenameDialog(app, onDismiss = { renameFor = null }) { name ->
+                prefs.rename(app.key, name); renameFor = null; onRenamed()
+            }
+        }
+        if (settings) {
+            SettingsDialog(prefs, apps.filter { it.key in prefs.hidden }) { settings = false }
+        }
+    }
+}
+
+@Composable
+private fun GroupHeader(letter: Char) {
+    Text(
+        letter.toString(),
+        color = Accent,
+        fontSize = 13.sp,
+        fontWeight = FontWeight.SemiBold,
+        modifier = Modifier.padding(start = 20.dp, top = 14.dp, bottom = 2.dp),
+    )
+}
+
+@Composable
+private fun dimAlpha(dim: Boolean): Float =
+    animateFloatAsState(if (dim) 0.25f else 1f, label = "dim").value
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun AppRow(app: AppEntry, dim: Boolean, onClick: () -> Unit, onLongClick: () -> Unit) {
+    val a = dimAlpha(dim)
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .graphicsLayer { alpha = a }
+            .padding(horizontal = 4.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .heightIn(min = 52.dp)
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Image(app.icon, null, Modifier.size(40.dp))
+        Spacer(Modifier.width(14.dp))
+        Text(app.label, color = Ink, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun AppTile(app: AppEntry, dim: Boolean, onClick: () -> Unit, onLongClick: () -> Unit) {
+    val a = dimAlpha(dim)
+    Column(
+        Modifier
+            .graphicsLayer { alpha = a }
+            .padding(4.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .padding(vertical = 10.dp, horizontal = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Image(app.icon, null, Modifier.size(56.dp))
+        Spacer(Modifier.size(6.dp))
+        Text(
+            app.label, color = Ink, fontSize = 13.sp, maxLines = 2, textAlign = TextAlign.Center,
+            overflow = TextOverflow.Ellipsis, lineHeight = 16.sp,
+        )
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun Favorites(apps: List<AppEntry>, expanded: Boolean, onLaunch: (AppEntry) -> Unit, onLongClick: (AppEntry) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+        horizontalArrangement = if (expanded) Arrangement.spacedBy(32.dp, Alignment.CenterHorizontally)
+                                else Arrangement.SpaceEvenly,
+    ) {
+        apps.forEach { app ->
+            Column(
+                Modifier
+                    .clip(RoundedCornerShape(16.dp))
+                    .combinedClickable(onClick = { onLaunch(app) }, onLongClick = { onLongClick(app) })
+                    .padding(6.dp)
+                    .width(64.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Image(app.icon, null, Modifier.size(52.dp))
+                Text(app.label, color = Ink, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+}
+
+@Composable
+private fun Bubble(letter: Char, enabled: Boolean, y: Float, modifier: Modifier) {
+    val half = with(LocalDensity.current) { 42.dp.toPx() }
+    Box(
+        modifier
+            .offset { IntOffset(0, (y - half).toInt().coerceAtLeast(0)) }
+            .size(84.dp)
+            .clip(CircleShape)
+            .background(if (enabled) Color.White else Color.White.copy(alpha = 0.5f)),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(letter.toString(), color = Color(0xFF16324A), fontSize = 44.sp, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+@Composable
+private fun SearchRow(
+    query: String,
+    onQuery: (String) -> Unit,
+    onGo: () -> Unit,
+    onSettings: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        TextField(
+            value = query,
+            onValueChange = onQuery,
+            singleLine = true,
+            placeholder = { Text("Apps suchen") },
+            leadingIcon = { Icon(Icons.Default.Search, null) },
+            trailingIcon = {
+                if (query.isNotEmpty()) IconButton(onClick = { onQuery("") }) { Icon(Icons.Default.Clear, "Leeren") }
+            },
+            // Enter starts the app if exactly one matches
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
+            keyboardActions = KeyboardActions(onGo = { onGo() }),
+            shape = RoundedCornerShape(28.dp),
+            colors = TextFieldDefaults.colors(
+                focusedContainerColor = Color.White.copy(alpha = 0.16f),
+                unfocusedContainerColor = Color.White.copy(alpha = 0.12f),
+                focusedIndicatorColor = Color.Transparent,
+                unfocusedIndicatorColor = Color.Transparent,
+                focusedTextColor = Ink,
+                unfocusedTextColor = Ink,
+                focusedPlaceholderColor = Ink.copy(alpha = 0.7f),
+                unfocusedPlaceholderColor = Ink.copy(alpha = 0.7f),
+                focusedLeadingIconColor = Ink.copy(alpha = 0.8f),
+                unfocusedLeadingIconColor = Ink.copy(alpha = 0.8f),
+                focusedTrailingIconColor = Ink,
+                unfocusedTrailingIconColor = Ink,
+                cursorColor = Accent,
+            ),
+            modifier = Modifier.weight(1f),
+        )
+        IconButton(onClick = onSettings) { Icon(Icons.Default.Settings, "Einstellungen", tint = Ink.copy(alpha = 0.8f)) }
+    }
+}
+
+@Composable
+private fun AppMenu(
+    app: AppEntry,
+    isFavorite: Boolean,
+    onDismiss: () -> Unit,
+    onFavorite: () -> Unit,
+    onRename: () -> Unit,
+    onHide: () -> Unit,
+    onInfo: () -> Unit,
+    onUninstall: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = { Image(app.icon, null, Modifier.size(48.dp)) },
+        title = { Text(app.label) },
+        text = {
+            Column {
+                MenuEntry(if (isFavorite) "Aus Favoriten entfernen" else "Zu Favoriten", onFavorite)
+                MenuEntry("Umbenennen", onRename)
+                MenuEntry("Ausblenden", onHide)
+                MenuEntry("App-Info", onInfo)
+                MenuEntry("Deinstallieren", onUninstall)
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Schließen") } },
+    )
+}
+
+@Composable
+private fun MenuEntry(text: String, onClick: () -> Unit) {
+    TextButton(onClick = onClick, modifier = Modifier.fillMaxWidth()) {
+        Text(text, modifier = Modifier.fillMaxWidth(), fontSize = 16.sp)
+    }
+}
+
+@Composable
+private fun RenameDialog(app: AppEntry, onDismiss: () -> Unit, onSave: (String?) -> Unit) {
+    var text by remember { mutableStateOf(app.label) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Umbenennen") },
+        text = { OutlinedTextField(text, { text = it }, singleLine = true) },
+        confirmButton = { TextButton(onClick = { onSave(text) }) { Text("Speichern") } },
+        dismissButton = { TextButton(onClick = { onSave(null) }) { Text("Original") } },
+    )
+}
+
+@Composable
+private fun SettingsDialog(prefs: Prefs, hiddenApps: List<AppEntry>, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Einstellungen") },
+        text = {
+            Column {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                    Text("Leiste links", modifier = Modifier.weight(1f))
+                    Switch(checked = prefs.barLeft, onCheckedChange = prefs::updateBarLeft)
+                }
+                if (hiddenApps.isNotEmpty()) {
+                    Spacer(Modifier.size(16.dp))
+                    Text("Ausgeblendete Apps", fontWeight = FontWeight.SemiBold)
+                    hiddenApps.forEach { app ->
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                            Text(app.label, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            TextButton(onClick = { prefs.setHidden(app.key, false) }) { Text("Einblenden") }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Fertig") } },
+    )
+}
