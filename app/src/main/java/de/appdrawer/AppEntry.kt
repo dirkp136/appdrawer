@@ -2,7 +2,6 @@ package de.appdrawer
 
 import android.content.ComponentName
 import android.os.UserHandle
-import androidx.compose.ui.graphics.ImageBitmap
 import java.text.Normalizer
 import java.util.Locale
 
@@ -15,7 +14,6 @@ data class AppEntry(
     val letter: Char,
     val component: ComponentName,
     val user: UserHandle,
-    val icon: ImageBitmap,
 )
 
 /** Strips diacritics so Ä/Ö/Ü sort and match like A/O/U (DIN 5007-1). */

@@ -84,6 +84,8 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import de.appdrawer.AppEntry
+import de.appdrawer.AppStore
+import androidx.compose.ui.unit.Dp
 import de.appdrawer.Prefs
 import de.appdrawer.fold
 import kotlinx.coroutines.launch
@@ -311,7 +313,7 @@ private fun AppRow(app: AppEntry, dim: Boolean, onClick: () -> Unit, onLongClick
             .padding(horizontal = 12.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Image(app.icon, null, Modifier.size(40.dp))
+        AppIcon(app, 40.dp)
         Spacer(Modifier.width(14.dp))
         Text(app.label, color = Ink, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
@@ -330,7 +332,7 @@ private fun AppTile(app: AppEntry, dim: Boolean, onClick: () -> Unit, onLongClic
             .padding(vertical = 10.dp, horizontal = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Image(app.icon, null, Modifier.size(56.dp))
+        AppIcon(app, 56.dp)
         Spacer(Modifier.size(6.dp))
         Text(
             app.label, color = Ink, fontSize = 13.sp, maxLines = 2, textAlign = TextAlign.Center,
@@ -356,7 +358,7 @@ private fun Favorites(apps: List<AppEntry>, expanded: Boolean, onLaunch: (AppEnt
                     .width(64.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Image(app.icon, null, Modifier.size(52.dp))
+                AppIcon(app, 52.dp)
                 Text(app.label, color = Ink, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
@@ -434,7 +436,7 @@ private fun AppMenu(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        icon = { Image(app.icon, null, Modifier.size(48.dp)) },
+        icon = { AppIcon(app, 48.dp) },
         title = { Text(app.label) },
         text = {
             Column {
@@ -525,4 +527,12 @@ private fun SettingsDialog(
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("Fertig") } },
     )
+}
+
+/** Icon from the store, or a faint placeholder while it is still loading. */
+@Composable
+private fun AppIcon(app: AppEntry, size: Dp) {
+    val icon = AppStore.icons[app.key]
+    if (icon != null) Image(icon, null, Modifier.size(size))
+    else Box(Modifier.size(size).clip(RoundedCornerShape(size / 3)).background(Color.White.copy(alpha = 0.1f)))
 }

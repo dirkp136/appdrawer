@@ -23,18 +23,15 @@ import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
 
-    private lateinit var repo: AppRepository
     private lateinit var prefs: Prefs
     private lateinit var launcherApps: LauncherApps
 
-    private val apps = mutableStateOf<List<AppEntry>>(emptyList())
-    private val background = mutableStateOf<ImageBitmap?>(null)
     private val session = mutableIntStateOf(0)
 
     private val packageCallback = object : LauncherApps.Callback() {
         override fun onPackageAdded(p: String, u: UserHandle) = reload()
         override fun onPackageRemoved(p: String, u: UserHandle) = reload()
-        override fun onPackageChanged(p: String, u: UserHandle) { repo.invalidateIcons(p); reload() }
+        override fun onPackageChanged(p: String, u: UserHandle) { AppStore.invalidate(p); reload() }
         override fun onPackagesAvailable(p: Array<out String>, u: UserHandle, r: Boolean) = reload()
         override fun onPackagesUnavailable(p: Array<out String>, u: UserHandle, r: Boolean) = reload()
     }
@@ -45,8 +42,8 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
         )
         super.onCreate(savedInstanceState)
-        repo = AppRepository(this)
         prefs = Prefs(this)
+        AppStore.readCache(this)  // cached list shows in the first frame
         launcherApps = getSystemService(LauncherApps::class.java)
         launcherApps.registerCallback(packageCallback)
 
@@ -54,7 +51,7 @@ class MainActivity : ComponentActivity() {
             // New session key after each stop: search and scroll position start fresh
             key(session.intValue) {
                 DrawerScreen(
-                    apps = apps.value,
+                    apps = AppStore.apps.value,
                     prefs = prefs,
                     background = background.value,
                     canReadWallpaper = Background.canReadWallpaper(),
@@ -76,13 +73,13 @@ class MainActivity : ComponentActivity() {
                 )
             }
         }
-        reload()
     }
 
     override fun onResume() {
         super.onResume()
         reload()
-        updateBackground {}  // picks up a newly granted wallpaper access
+        // Decode the background once per process, or when wallpaper access was just granted
+        if (background.value == null && (Background.hasPicked(this) || Background.canReadWallpaper())) updateBackground {}
     }
 
     override fun onStop() {
@@ -95,11 +92,7 @@ class MainActivity : ComponentActivity() {
         super.onDestroy()
     }
 
-    private fun reload() {
-        lifecycleScope.launch {
-            apps.value = withContext(Dispatchers.Default) { repo.load(prefs.renames) }
-        }
-    }
+    private fun reload() = AppStore.refresh(this, prefs.renames)
 
     private fun updateBackground(change: () -> Unit) {
         lifecycleScope.launch {
@@ -107,6 +100,11 @@ class MainActivity : ComponentActivity() {
                 runCatching { change(); Background.load(this@MainActivity)?.asImageBitmap() }.getOrNull()
             }
         }
+    }
+
+    companion object {
+        // Survives activity recreation; the process usually stays alive between opens
+        private val background = mutableStateOf<ImageBitmap?>(null)
     }
 
     private fun launch(app: AppEntry) {
