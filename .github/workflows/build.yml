@@ -37,6 +37,11 @@ jobs:
           ./gradlew assembleRelease --stacktrace
           cp app/build/outputs/apk/release/app-release.apk appdrawer-0.1.${{ github.run_number }}.apk
 
+      - name: Show signing certificate
+        run: |
+          BT=$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)
+          "$ANDROID_HOME/build-tools/$BT/apksigner" verify --print-certs appdrawer-*.apk | grep -E "DN|SHA-256"
+
       - uses: actions/upload-artifact@v4
         with:
           name: appdrawer-apk
