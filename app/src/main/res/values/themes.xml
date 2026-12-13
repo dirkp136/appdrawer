@@ -1,13 +1,10 @@
 <resources>
-    <!-- Translucent window: the home screen stays visible and is blurred by the system.
-         If cross-window blur is unavailable, MainActivity switches to the wallpaper fallback. -->
+    <!-- Opaque window over the wallpaper, like a launcher. The app draws its own
+         blurred copy of the background on top when one is available. -->
     <style name="Theme.Drawer" parent="android:Theme.DeviceDefault.NoActionBar">
-        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowShowWallpaper">true</item>
         <item name="android:windowBackground">@android:color/transparent</item>
         <item name="android:windowNoTitle">true</item>
-        <item name="android:backgroundDimEnabled">false</item>
-        <item name="android:windowBlurBehindEnabled">true</item>
-        <item name="android:windowBlurBehindRadius">40dp</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:windowLayoutInDisplayCutoutMode">always</item>

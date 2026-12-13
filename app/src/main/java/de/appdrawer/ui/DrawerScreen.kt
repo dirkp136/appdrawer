@@ -1,6 +1,10 @@
 package de.appdrawer.ui
 
+import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -26,6 +30,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -45,6 +51,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -61,9 +68,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -89,11 +100,16 @@ private val Faint = Color.White.copy(alpha = 0.15f)
 fun DrawerScreen(
     apps: List<AppEntry>,
     prefs: Prefs,
-    blur: Boolean,
+    background: ImageBitmap?,
+    canReadWallpaper: Boolean,
+    hasPickedImage: Boolean,
     onLaunch: (AppEntry) -> Unit,
     onAppInfo: (AppEntry) -> Unit,
     onUninstall: (AppEntry) -> Unit,
     onRenamed: () -> Unit,
+    onPickedImage: (Uri) -> Unit,
+    onResetImage: () -> Unit,
+    onRequestWallpaperAccess: () -> Unit,
     onClose: () -> Unit,
 ) {
     BackHandler(onBack = onClose)
@@ -135,11 +151,22 @@ fun DrawerScreen(
         launch { gridState.scrollToItem(idx) }
     }
 
-    // Darker scrim on the plain wallpaper, which has no blur to calm it down
-    val scrim = if (blur) Color(0x590E121C) else Color(0x990E121C)
+    // Lighter scrim when the background is blurred, darker on the sharp wallpaper
+    val scrim = if (background != null && prefs.blurDp > 0) Color(0x590E121C) else Color(0x990E121C)
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) onPickedImage(uri)
+    }
 
     MaterialTheme(colorScheme = darkColorScheme(primary = Accent)) {
-        Box(Modifier.fillMaxSize().background(scrim)) {
+        Box(Modifier.fillMaxSize()) {
+            background?.let {
+                Image(
+                    it, null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize().blur(prefs.blurDp.dp, BlurredEdgeTreatment.Rectangle),
+                )
+            }
+            Box(Modifier.fillMaxSize().background(scrim))
             BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
                 // Unfolded Fold screen (and landscape) gets an icon grid instead of a list
                 val expanded = maxWidth >= 600.dp
@@ -240,7 +267,16 @@ fun DrawerScreen(
             }
         }
         if (settings) {
-            SettingsDialog(prefs, apps.filter { it.key in prefs.hidden }) { settings = false }
+            SettingsDialog(
+                prefs = prefs,
+                hiddenApps = apps.filter { it.key in prefs.hidden },
+                hasBackground = background != null,
+                canReadWallpaper = canReadWallpaper,
+                hasPickedImage = hasPickedImage,
+                onPick = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                onReset = onResetImage,
+                onRequestWallpaperAccess = onRequestWallpaperAccess,
+            ) { settings = false }
         }
     }
 }
@@ -433,15 +469,47 @@ private fun RenameDialog(app: AppEntry, onDismiss: () -> Unit, onSave: (String?)
 }
 
 @Composable
-private fun SettingsDialog(prefs: Prefs, hiddenApps: List<AppEntry>, onDismiss: () -> Unit) {
+private fun SettingsDialog(
+    prefs: Prefs,
+    hiddenApps: List<AppEntry>,
+    hasBackground: Boolean,
+    canReadWallpaper: Boolean,
+    hasPickedImage: Boolean,
+    onPick: () -> Unit,
+    onReset: () -> Unit,
+    onRequestWallpaperAccess: () -> Unit,
+    onDismiss: () -> Unit,
+) {
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Einstellungen") },
         text = {
-            Column {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                     Text("Leiste links", modifier = Modifier.weight(1f))
                     Switch(checked = prefs.barLeft, onCheckedChange = prefs::updateBarLeft)
+                }
+                Spacer(Modifier.size(16.dp))
+                Text("Hintergrund", fontWeight = FontWeight.SemiBold)
+                if (!canReadWallpaper && !hasPickedImage) {
+                    Text(
+                        "Zum Weichzeichnen braucht die App eine Kopie des Hintergrundbilds. " +
+                            "Android gibt sie nur mit Zugriff auf alle Dateien heraus. Alternativ ein Bild wählen.",
+                        fontSize = 14.sp,
+                    )
+                    TextButton(onClick = onRequestWallpaperAccess) { Text("Hintergrundbild übernehmen") }
+                }
+                Row {
+                    TextButton(onClick = onPick) { Text("Bild wählen") }
+                    if (hasPickedImage) TextButton(onClick = onReset) { Text("Eigenes Bild entfernen") }
+                }
+                if (hasBackground) {
+                    Text("Unschärfe", fontSize = 14.sp)
+                    Slider(
+                        value = prefs.blurDp.toFloat(),
+                        onValueChange = { prefs.updateBlur(it.toInt()) },
+                        valueRange = 0f..60f,
+                    )
                 }
                 if (hiddenApps.isNotEmpty()) {
                     Spacer(Modifier.size(16.dp))

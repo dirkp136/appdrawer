@@ -22,6 +22,13 @@ class Prefs(context: Context) {
         private set
     var barLeft by mutableStateOf(sp.getBoolean("barLeft", false))
         private set
+    var blurDp by mutableStateOf(sp.getInt("blurDp", 24))
+        private set
+
+    fun updateBlur(dp: Int) {
+        blurDp = dp
+        sp.edit { putInt("blurDp", dp) }
+    }
 
     fun toggleFavorite(key: String) {
         favorites = if (key in favorites) favorites - key
