@@ -107,6 +107,8 @@ fun DrawerScreen(
     hasPickedImage: Boolean,
     onLaunch: (AppEntry) -> Unit,
     onAppInfo: (AppEntry) -> Unit,
+    canPinToHome: (AppEntry) -> Boolean,
+    onPinToHome: (AppEntry) -> Unit,
     onUninstall: (AppEntry) -> Unit,
     onRenamed: () -> Unit,
     onPickedImage: (Uri) -> Unit,
@@ -260,6 +262,7 @@ fun DrawerScreen(
                 onRename = { renameFor = app; menuFor = null },
                 onHide = { prefs.setHidden(app.key, true); menuFor = null },
                 onInfo = { onAppInfo(app); menuFor = null },
+                onPinToHome = if (canPinToHome(app)) ({ onPinToHome(app); menuFor = null }) else null,
                 onUninstall = { onUninstall(app); menuFor = null },
             )
         }
@@ -432,6 +435,7 @@ private fun AppMenu(
     onRename: () -> Unit,
     onHide: () -> Unit,
     onInfo: () -> Unit,
+    onPinToHome: (() -> Unit)?,
     onUninstall: () -> Unit,
 ) {
     AlertDialog(
@@ -443,6 +447,7 @@ private fun AppMenu(
                 MenuEntry(if (isFavorite) "Aus Favoriten entfernen" else "Zu Favoriten", onFavorite)
                 MenuEntry("Umbenennen", onRename)
                 MenuEntry("Ausblenden", onHide)
+                onPinToHome?.let { MenuEntry("Zum Startbildschirm hinzufügen", it) }
                 MenuEntry("App-Info", onInfo)
                 MenuEntry("Deinstallieren", onUninstall)
             }

@@ -3,7 +3,11 @@ package de.appdrawer
 import android.content.Intent
 import android.content.pm.LauncherApps
 import android.net.Uri
+import android.content.pm.ShortcutInfo
+import android.content.pm.ShortcutManager
+import android.graphics.drawable.Icon
 import android.os.Bundle
+import android.os.Process
 import android.os.UserHandle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
@@ -14,6 +18,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.lifecycle.lifecycleScope
 import de.appdrawer.ui.DrawerScreen
@@ -58,6 +63,8 @@ class MainActivity : ComponentActivity() {
                     hasPickedImage = Background.hasPicked(this),
                     onLaunch = ::launch,
                     onAppInfo = { launcherApps.startAppDetailsActivity(it.component, it.user, null, null) },
+                    canPinToHome = ::canPin,
+                    onPinToHome = ::pinToHome,
                     onUninstall = {
                         startActivity(Intent(Intent.ACTION_DELETE, Uri.parse("package:${it.component.packageName}")))
                     },
@@ -105,6 +112,27 @@ class MainActivity : ComponentActivity() {
     companion object {
         // Survives activity recreation; the process usually stays alive between opens
         private val background = mutableStateOf<ImageBitmap?>(null)
+    }
+
+    /** Pinned shortcuts can only start apps of our own profile, not the work profile. */
+    private fun canPin(app: AppEntry): Boolean =
+        app.user == Process.myUserHandle() &&
+            getSystemService(ShortcutManager::class.java).isRequestPinShortcutSupported
+
+    /** Asks One UI Home to place a shortcut; the launcher shows its own confirm dialog. */
+    private fun pinToHome(app: AppEntry) {
+        val intent = Intent(Intent.ACTION_MAIN)
+            .addCategory(Intent.CATEGORY_LAUNCHER)
+            .setComponent(app.component)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+        val icon = AppStore.icons[app.key]?.let { Icon.createWithBitmap(it.asAndroidBitmap()) }
+            ?: Icon.createWithResource(this, R.mipmap.ic_launcher)
+        val info = ShortcutInfo.Builder(this, "pin:${app.key}")
+            .setShortLabel(app.label)
+            .setIcon(icon)
+            .setIntent(intent)
+            .build()
+        getSystemService(ShortcutManager::class.java).requestPinShortcut(info, null)
     }
 
     private fun launch(app: AppEntry) {
