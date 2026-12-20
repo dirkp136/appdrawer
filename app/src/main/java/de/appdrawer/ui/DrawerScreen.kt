@@ -121,6 +121,9 @@ fun DrawerScreen(
     var query by rememberSaveable { mutableStateOf("") }
     var active by remember { mutableStateOf<Char?>(null) }
     var fingerY by remember { mutableFloatStateOf(0f) }
+    // While dragging only this letter's apps are shown; on release the full list returns
+    var group by remember { mutableStateOf<Char?>(null) }
+    var jump by remember { mutableStateOf<Pair<Char, Int>?>(null) }
     var menuFor by remember { mutableStateOf<AppEntry?>(null) }
     var renameFor by remember { mutableStateOf<AppEntry?>(null) }
     var settings by remember { mutableStateOf(false) }
@@ -141,15 +144,26 @@ fun DrawerScreen(
     val headerIndex = remember(rows) {
         rows.withIndex().filter { it.value is Header }.associate { (it.value as Header).letter to it.index }
     }
+    val shownRows = remember(rows, headerIndex, group) {
+        val start = group?.let { headerIndex[it] } ?: return@remember rows
+        val end = rows.withIndex().firstOrNull { it.index > start && it.value is Header }?.index ?: rows.size
+        rows.subList(start, end)
+    }
     val favApps = remember(apps, prefs.favorites) {
         prefs.favorites.mapNotNull { k -> apps.firstOrNull { it.key == k } }
     }
 
     val listState = rememberLazyListState()
     val gridState = rememberLazyGridState()
-    // Jump to the letter's group while dragging
-    LaunchedEffect(active, headerIndex) {
-        val idx = active?.let { headerIndex[it] } ?: return@LaunchedEffect
+    // While dragging: the single group starts at the top
+    LaunchedEffect(group) {
+        if (group == null) return@LaunchedEffect
+        launch { listState.scrollToItem(0) }
+        launch { gridState.scrollToItem(0) }
+    }
+    // After release: full list, positioned at the last letter
+    LaunchedEffect(jump, headerIndex) {
+        val idx = jump?.first?.let { headerIndex[it] } ?: return@LaunchedEffect
         // Only the visible one is attached; the other would wait for its first layout
         launch { listState.scrollToItem(idx) }
         launch { gridState.scrollToItem(idx) }
@@ -185,7 +199,6 @@ fun DrawerScreen(
                     Box(Modifier.weight(1f).fillMaxWidth()) {
                         val pad = if (barLeft) PaddingValues(start = barWidth, bottom = 8.dp)
                                   else PaddingValues(end = barWidth, bottom = 8.dp)
-                        val dim = { a: AppEntry -> active != null && active in headerIndex && a.letter != active }
 
                         if (rows.isEmpty()) {
                             Text(
@@ -200,20 +213,20 @@ fun DrawerScreen(
                                 contentPadding = pad,
                                 modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
                             ) {
-                                items(rows.size, key = { rows[it].id },
-                                    span = { GridItemSpan(if (rows[it] is Header) maxLineSpan else 1) }) { i ->
-                                    when (val r = rows[i]) {
+                                items(shownRows.size, key = { shownRows[it].id },
+                                    span = { GridItemSpan(if (shownRows[it] is Header) maxLineSpan else 1) }) { i ->
+                                    when (val r = shownRows[i]) {
                                         is Header -> GroupHeader(r.letter)
-                                        is Item -> AppTile(r.app, dim(r.app), { onLaunch(r.app) }, { menuFor = r.app })
+                                        is Item -> AppTile(r.app, false, { onLaunch(r.app) }, { menuFor = r.app })
                                     }
                                 }
                             }
                         } else {
                             LazyColumn(state = listState, contentPadding = pad, modifier = Modifier.fillMaxSize()) {
-                                items(rows.size, key = { rows[it].id }) { i ->
-                                    when (val r = rows[i]) {
+                                items(shownRows.size, key = { shownRows[it].id }) { i ->
+                                    when (val r = shownRows[i]) {
                                         is Header -> GroupHeader(r.letter)
-                                        is Item -> AppRow(r.app, dim(r.app), { onLaunch(r.app) }, { menuFor = r.app })
+                                        is Item -> AppRow(r.app, false, { onLaunch(r.app) }, { menuFor = r.app })
                                     }
                                 }
                             }
@@ -222,8 +235,16 @@ fun DrawerScreen(
                         AlphabetBar(
                             available = headerIndex.keys,
                             active = active,
-                            onDrag = { c, y -> active = c; fingerY = y },
-                            onRelease = { active = null },
+                            fingerY = fingerY,
+                            barLeft = barLeft,
+                            onDrag = { c, y ->
+                                active = c; fingerY = y
+                                if (c in headerIndex) group = c
+                            },
+                            onRelease = {
+                                group?.let { jump = it to (jump?.second ?: 0) + 1 }
+                                group = null; active = null
+                            },
                             modifier = Modifier
                                 .align(if (barLeft) Alignment.CenterStart else Alignment.CenterEnd)
                                 .fillMaxHeight()
@@ -237,8 +258,9 @@ fun DrawerScreen(
                                 y = fingerY,
                                 modifier = Modifier
                                     .align(if (barLeft) Alignment.TopStart else Alignment.TopEnd)
-                                    .padding(start = if (barLeft) barWidth + 12.dp else 0.dp,
-                                             end = if (barLeft) 0.dp else barWidth + 12.dp),
+                                    // Clear of the wave, which bulges up to 56dp into the screen
+                                    .padding(start = if (barLeft) barWidth + 72.dp else 0.dp,
+                                             end = if (barLeft) 0.dp else barWidth + 72.dp),
                             )
                         }
                     }

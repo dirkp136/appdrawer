@@ -1,6 +1,9 @@
 package de.appdrawer.ui
 
 import android.view.HapticFeedbackConstants
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
@@ -10,18 +13,23 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import de.appdrawer.LETTERS
+import kotlin.math.exp
 
 /**
  * Vertical A–Z bar. Reports the letter under the finger and the finger's y position
@@ -31,18 +39,24 @@ import de.appdrawer.LETTERS
 fun AlphabetBar(
     available: Set<Char>,
     active: Char?,
+    fingerY: Float,
+    barLeft: Boolean,
     onDrag: (letter: Char, y: Float) -> Unit,
     onRelease: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val view = LocalView.current
-    val padPx = with(LocalDensity.current) { 8.dp.toPx() }
+    val density = LocalDensity.current
+    val padPx = with(density) { 8.dp.toPx() }
+    val shiftPx = with(density) { 56.dp.toPx() }
+    var heightPx by remember { mutableFloatStateOf(0f) }
     val currentAvailable by rememberUpdatedState(available)
     val currentDrag by rememberUpdatedState(onDrag)
     val currentRelease by rememberUpdatedState(onRelease)
 
     Column(
         modifier = modifier
+            .onSizeChanged { heightPx = it.height.toFloat() }
             .pointerInput(Unit) {
                 awaitEachGesture {
                     var last: Char? = null
@@ -73,8 +87,15 @@ fun AlphabetBar(
         verticalArrangement = Arrangement.SpaceBetween,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        LETTERS.forEach { c ->
+        val slot = ((heightPx - 2 * padPx) / LETTERS.size).coerceAtLeast(1f)
+        LETTERS.forEachIndexed { i, c ->
             val on = c == active
+            // Wave: letters near the finger bulge into the screen, Gaussian falloff
+            val d = (padPx + (i + 0.5f) * slot - fingerY) / (slot * 2.2f)
+            val target = if (active == null) 0f else exp(-(d * d))
+            val f by animateFloatAsState(
+                target, spring(dampingRatio = 0.75f, stiffness = Spring.StiffnessMediumLow), label = "wave",
+            )
             Text(
                 text = c.toString(),
                 fontSize = 11.sp,
@@ -85,7 +106,8 @@ fun AlphabetBar(
                     else -> Color.White.copy(alpha = 0.3f)
                 },
                 modifier = Modifier.graphicsLayer {
-                    val s = if (on) 1.6f else 1f
+                    translationX = (if (barLeft) 1f else -1f) * shiftPx * f
+                    val s = 1f + 0.9f * f
                     scaleX = s; scaleY = s
                 },
             )
